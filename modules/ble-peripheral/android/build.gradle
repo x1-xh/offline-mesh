@@ -1,0 +1,24 @@
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+
+group = 'expo.modules.bleperipheral'
+version = '0.1.0'
+
+android {
+  compileSdkVersion rootProject.ext.compileSdkVersion ?: 35
+  namespace 'expo.modules.bleperipheral'
+  defaultConfig {
+    minSdkVersion rootProject.ext.minSdkVersion ?: 24
+    targetSdkVersion rootProject.ext.targetSdkVersion ?: 35
+    versionCode 1
+    versionName "0.1.0"
+  }
+  lintOptions {
+    abortOnError false
+  }
+}
+
+dependencies {
+  implementation project(':expo-modules-core')
+  implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk8"
+}
