@@ -1,0 +1,3 @@
+export const MESH_SERVICE_UUID = '7d2a0001-8f5b-4c2a-9e01-123456789abc';
+export const MESSAGE_CHARACTERISTIC_UUID = '7d2a0002-8f5b-4c2a-9e01-123456789abc';
+export const DEFAULT_NODE_NAME = 'MeshNode';
