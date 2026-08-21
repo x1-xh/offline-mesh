@@ -8,12 +8,14 @@ web-build/
 expo-env.d.ts
 
 # Native builds & caches
-android/.gradle/
-android/app/build/
-android/build/
-android/app/.cxx/
-ios/Pods/
-ios/build/
+**/build/
+**/.gradle/
+**/android/.gradle/
+**/android/app/build/
+**/android/build/
+**/android/app/.cxx/
+**/ios/Pods/
+**/ios/build/
 *.xcworkspace/xcuserdata/
 *.xcodeproj/xcuserdata/
 
