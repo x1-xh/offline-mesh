@@ -1,4 +1,4 @@
-name: Build & Publish Android APK
+name: Build & Publish Release
 
 on:
   push:
@@ -18,14 +18,11 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build & Release Android APK
+    name: Build Android APK
     runs-on: ubuntu-latest
-
     steps:
       - name: 📥 Checkout Repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: ☕ Set up JDK 17
         uses: actions/setup-java@v4
@@ -45,8 +42,7 @@ jobs:
           cache: 'npm'
 
       - name: 📦 Install Project Dependencies
-        run: |
-          bun install --frozen-lockfile || bun install
+        run: bun install --frozen-lockfile || bun install
 
       - name: 🐘 Set up Gradle Cache
         uses: gradle/actions/setup-gradle@v3
@@ -55,21 +51,12 @@ jobs:
         run: chmod +x android/gradlew
 
       - name: 🚀 Build Android Release APK
-        run: |
-          cd android
-          ./gradlew assembleRelease -x lint -x test --no-daemon
+        run: cd android && ./gradlew assembleRelease -x lint -x test --no-daemon
 
       - name: 📋 Prepare APK Artifact
         run: |
           mkdir -p build-artifacts
-          APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
-          if [ -f "$APK_PATH" ]; then
-            cp "$APK_PATH" build-artifacts/OfflineMesh.apk
-            echo "APK successfully built and prepared."
-          else
-            echo "Error: app-release.apk not found at $APK_PATH"
-            exit 1
-          fi
+          cp android/app/build/outputs/apk/release/app-release.apk build-artifacts/OfflineMesh.apk
 
       - name: 📤 Upload APK Artifact
         uses: actions/upload-artifact@v4
@@ -78,6 +65,60 @@ jobs:
           path: build-artifacts/OfflineMesh.apk
           if-no-files-found: error
           retention-days: 30
+
+  build-ipa:
+    name: Build iOS IPA
+    runs-on: macos-14
+    steps:
+      - name: 📥 Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 🥟 Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: 🟢 Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: 📦 Install Dependencies & CocoaPods
+        run: |
+          bun install --frozen-lockfile || bun install
+          cd ios && pod install && cd ..
+
+      - name: 🔨 Build iOS IPA
+        run: |
+          mkdir -p build-artifacts
+          bash ./scripts/build-ipa.sh
+
+      - name: 📤 Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OfflineMesh-IPA
+          path: build-artifacts/OfflineMesh.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-release:
+    name: Publish Release Assets
+    needs: [build-apk, build-ipa]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: 📥 Download APK
+        uses: actions/download-artifact@v4
+        with:
+          name: OfflineMesh-APK
+          path: release-assets
+
+      - name: 📥 Download IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: OfflineMesh-IPA
+          path: release-assets
 
       - name: 🏷️ Determine Release Tag
         id: vars
@@ -96,13 +137,14 @@ jobs:
 
       - name: 📢 Publish GitHub Release
         uses: softprops/action-gh-release@v2
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
           tag_name: ${{ steps.vars.outputs.tag_name }}
           name: ${{ steps.vars.outputs.release_name }}
           body: |
-            Offline Mesh Android standalone release.
-          files: build-artifacts/OfflineMesh.apk
+            Offline Mesh standalone release for Android & iOS.
+          files: |
+            release-assets/OfflineMesh.apk
+            release-assets/OfflineMesh.ipa
           draft: false
           prerelease: false
         env:
