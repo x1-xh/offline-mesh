@@ -92,6 +92,7 @@ export default function TechnicalMeshApp() {
     updateUsername,
     deliveredPackets,
     relayActivities,
+    startMesh,
     sendMeshMessage,
   } = useMeshNodes(isEnabled);
 
@@ -846,17 +847,29 @@ export default function TechnicalMeshApp() {
               </View>
 
               <View style={styles.stackBadgeGroup}>
-                <View style={styles.meshActiveBadge}>
+                <Pressable
+                  onPress={() => startMesh()}
+                  style={styles.meshActiveBadge}
+                >
                   <View
                     style={[
                       styles.onlineDot,
-                      { backgroundColor: connectedPeersCount > 0 ? '#10B981' : '#F59E0B' },
+                      {
+                        backgroundColor:
+                          connectedPeersCount > 0
+                            ? '#10B981'
+                            : meshStatus.isRunning || meshStatus.isScanning || meshStatus.isAdvertising
+                            ? '#3B82F6'
+                            : '#F59E0B',
+                      },
                     ]}
                   />
                   <ThemedText type="code" style={{ color: '#065F46', fontSize: 10, fontWeight: '700' }}>
-                    {meshStatus.isRunning ? 'GATT RUNNING' : 'BLE IDLE'}
+                    {meshStatus.isRunning || meshStatus.isScanning || meshStatus.isAdvertising
+                      ? 'GATT RUNNING'
+                      : 'BLE IDLE'}
                   </ThemedText>
-                </View>
+                </Pressable>
               </View>
             </View>
 

@@ -4,6 +4,7 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattServer
 import android.bluetooth.BluetoothGattServerCallback
 import android.bluetooth.BluetoothGattService
@@ -73,6 +74,59 @@ class BlePeripheralModule : Module() {
             super.onMtuChanged(device, mtu)
           }
 
+          override fun onCharacteristicReadRequest(
+            device: BluetoothDevice?,
+            requestId: Int,
+            offset: Int,
+            characteristic: BluetoothGattCharacteristic?
+          ) {
+            super.onCharacteristicReadRequest(device, requestId, offset, characteristic)
+            if (device != null) {
+              try {
+                val dummyBytes = "{}".toByteArray(Charsets.UTF_8)
+                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, dummyBytes)
+              } catch (e: Exception) {
+                // Ignore
+              }
+            }
+          }
+
+          override fun onDescriptorWriteRequest(
+            device: BluetoothDevice?,
+            requestId: Int,
+            descriptor: BluetoothGattDescriptor?,
+            preparedWrite: Boolean,
+            responseNeeded: Boolean,
+            offset: Int,
+            value: ByteArray?
+          ) {
+            super.onDescriptorWriteRequest(device, requestId, descriptor, preparedWrite, responseNeeded, offset, value)
+            if (responseNeeded && device != null) {
+              try {
+                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+              } catch (e: Exception) {
+                // Ignore
+              }
+            }
+          }
+
+          override fun onDescriptorReadRequest(
+            device: BluetoothDevice?,
+            requestId: Int,
+            offset: Int,
+            descriptor: BluetoothGattDescriptor?
+          ) {
+            super.onDescriptorReadRequest(device, requestId, offset, descriptor)
+            if (device != null) {
+              try {
+                val value = android.bluetooth.BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, value)
+              } catch (e: Exception) {
+                // Ignore
+              }
+            }
+          }
+
           override fun onCharacteristicWriteRequest(
             device: BluetoothDevice?,
             requestId: Int,
@@ -124,6 +178,12 @@ class BlePeripheralModule : Module() {
           BluetoothGattCharacteristic.PERMISSION_READ or BluetoothGattCharacteristic.PERMISSION_WRITE
         )
 
+        val cccd = android.bluetooth.BluetoothGattDescriptor(
+          UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"),
+          android.bluetooth.BluetoothGattDescriptor.PERMISSION_READ or android.bluetooth.BluetoothGattDescriptor.PERMISSION_WRITE
+        )
+        characteristic.addDescriptor(cccd)
+
         service.addCharacteristic(characteristic)
         gattServer?.addService(service)
         messageCharacteristic = characteristic
@@ -140,11 +200,15 @@ class BlePeripheralModule : Module() {
           .build()
 
         val scanResponse = AdvertiseData.Builder()
-          .setIncludeDeviceName(true)
+          .setIncludeDeviceName(false)
           .build()
 
         if (advertiseCallback != null && advertiser != null) {
-          advertiser?.stopAdvertising(advertiseCallback)
+          try {
+            advertiser?.stopAdvertising(advertiseCallback)
+          } catch (e: Exception) {
+            // Ignore
+          }
         }
 
         advertiseCallback = object : AdvertiseCallback() {
@@ -154,8 +218,13 @@ class BlePeripheralModule : Module() {
           }
 
           override fun onStartFailure(errorCode: Int) {
-            isAdv = false
-            promise.reject("ADV_FAILED", "Advertising failed with error code: $errorCode", null)
+            if (errorCode == AdvertiseCallback.ADVERTISE_FAILED_ALREADY_STARTED) {
+              isAdv = true
+              promise.resolve(true)
+            } else {
+              isAdv = false
+              promise.reject("ADV_FAILED", "Advertising failed with error code: $errorCode", null)
+            }
           }
         }
 

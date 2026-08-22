@@ -103,12 +103,16 @@ class MeshBleCoordinator {
     );
 
     if (Platform.OS !== 'web') {
-      this.stateUnsubscribe = subscribeBluetoothState((state) => {
+      this.stateUnsubscribe = subscribeBluetoothState(async (state) => {
         console.log(`[Mesh BLE] Bluetooth hardware state: ${state}`);
         if (state === State.PoweredOn) {
-          this.isRunning = true;
-          this.startAdvertising();
-          this.startScanning();
+          if (this.isRunning) {
+            const hasPerms = await checkBlePermissions();
+            if (hasPerms) {
+              await this.startAdvertising();
+              this.startScanning();
+            }
+          }
         } else if (state !== State.Resetting) {
           this.stopScanning();
           this.stopAdvertising();
@@ -195,7 +199,6 @@ class MeshBleCoordinator {
       return false;
     }
 
-    this.isRunning = true;
     console.log('[Mesh BLE] Starting Mesh BLE Coordinator...');
 
     let permissionGranted = await checkBlePermissions();
@@ -205,6 +208,7 @@ class MeshBleCoordinator {
 
     if (!permissionGranted) {
       console.warn('[Mesh BLE] Bluetooth permissions not granted. Cannot start mesh.');
+      this.isRunning = false;
       this.addDebug('Perms denied');
       this.notify();
       return false;
@@ -224,17 +228,21 @@ class MeshBleCoordinator {
 
     if (state === State.PoweredOff && Platform.OS === 'android') {
       await promptEnableBluetooth();
+      state = await getBluetoothState();
     }
 
     if (state !== State.PoweredOn) {
       console.warn(`[Mesh BLE] Bluetooth is not PoweredOn (${state}). Waiting for state change.`);
+      this.isRunning = false;
       this.addDebug(`BT state: ${state}`);
       this.notify();
       return false;
     }
 
+    this.isRunning = true;
     await this.startAdvertising();
-    this.startScanning();
+    await this.startScanning();
+    this.notify();
 
     return true;
   }
@@ -270,8 +278,14 @@ class MeshBleCoordinator {
       return false;
     }
 
+    const hasPerms = await checkBlePermissions();
+    if (!hasPerms) {
+      console.warn('[Mesh BLE] startAdvertising aborted: permissions not granted');
+      return false;
+    }
+
     try {
-      const advName = this.localUsername || DEFAULT_NODE_NAME;
+      const advName = this.localUsername ? `Mesh_${this.localUsername}` : DEFAULT_NODE_NAME;
       this.addDebug(`Adv start: ${advName}`);
       await Promise.resolve(
         blePeripheral.startAdvertising(
@@ -305,8 +319,14 @@ class MeshBleCoordinator {
     }
   }
 
-  public startScanning(): void {
-    if (this.isScanning || Platform.OS === 'web' || !bleManager) return;
+  public async startScanning(): Promise<boolean> {
+    if (this.isScanning || Platform.OS === 'web' || !bleManager) return false;
+
+    const hasPerms = await checkBlePermissions();
+    if (!hasPerms) {
+      console.warn('[Mesh BLE] startScanning aborted: permissions not granted');
+      return false;
+    }
 
     try {
       this.addDebug(`Scan start`);
@@ -314,7 +334,7 @@ class MeshBleCoordinator {
       this.notify();
 
       const serviceFilter = Platform.OS === 'ios' ? [MESH_SERVICE_UUID] : null;
-      const scanOptions = Platform.OS === 'android' ? { allowDuplicates: false, scanMode: 2 } : { allowDuplicates: false };
+      const scanOptions = { allowDuplicates: true, scanMode: 2 };
 
       bleManager.startDeviceScan(
         serviceFilter,
@@ -335,11 +355,13 @@ class MeshBleCoordinator {
           }
         },
       );
+      return true;
     } catch (err: any) {
       console.warn('[Mesh BLE] Exception during startDeviceScan:', err?.message || err);
       this.addDebug(`Scan exc: ${err?.message?.slice(0, 16) || 'Err'}`);
       this.isScanning = false;
       this.notify();
+      return false;
     }
   }
 
@@ -359,17 +381,19 @@ class MeshBleCoordinator {
   private handleDiscoveredDevice(device: Device) {
     const existing = this.nodes.get(device.id);
     const now = Date.now();
-    const discoveredName = device.name || device.localName || null;
+    const rawName = device.name || device.localName || null;
+    const cleanName = rawName ? rawName.replace(/^Mesh(Node)?[_-]?/i, '').trim() || null : null;
+    const displayName = cleanName || rawName;
 
     if (!existing) {
       console.log(
-        `[Mesh BLE] Device discovered: ${device.id} (${discoveredName || 'Nearby Peer'}) RSSI: ${device.rssi}`,
+        `[Mesh BLE] Device discovered: ${device.id} (${displayName || 'Nearby Peer'}) RSSI: ${device.rssi}`,
       );
-      this.addDebug(`Disc: ${discoveredName || device.id.slice(0, 6)}`);
+      this.addDebug(`Disc: ${displayName || device.id.slice(0, 6)}`);
 
       const newNode: MeshNode = {
         id: device.id,
-        name: discoveredName,
+        name: displayName,
         rssi: device.rssi,
         discoveredAt: now,
         lastSeenAt: now,
@@ -383,8 +407,8 @@ class MeshBleCoordinator {
     } else {
       existing.lastSeenAt = now;
       if (device.rssi) existing.rssi = device.rssi;
-      if (discoveredName && (!existing.name || existing.name === DEFAULT_NODE_NAME)) {
-        existing.name = discoveredName;
+      if (displayName && (!existing.name || existing.name === DEFAULT_NODE_NAME)) {
+        existing.name = displayName;
       }
       this.notify();
 

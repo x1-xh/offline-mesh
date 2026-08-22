@@ -1,5 +1,5 @@
 import * as Notifications from 'expo-notifications';
-import { Platform } from 'react-native';
+import { PermissionsAndroid, Platform } from 'react-native';
 
 // Configure foreground notification presentation behavior
 Notifications.setNotificationHandler({
@@ -18,11 +18,13 @@ export async function setupNotificationChannels(): Promise<void> {
     try {
       await Notifications.setNotificationChannelAsync('mesh-messages', {
         name: 'Mesh Messages',
-        importance: Notifications.AndroidImportance.HIGH,
+        importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 250, 250, 250],
         lightColor: '#10B981',
         enableVibrate: true,
         showBadge: true,
+        enableLights: true,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
       });
 
       await Notifications.setNotificationChannelAsync('mesh-sos', {
@@ -33,6 +35,8 @@ export async function setupNotificationChannels(): Promise<void> {
         enableVibrate: true,
         bypassDnd: true,
         showBadge: true,
+        enableLights: true,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
       });
     } catch (err) {
       console.warn('[Mesh Notifications] Channel setup note:', err);
@@ -44,6 +48,17 @@ export async function requestNotificationPermissions(): Promise<boolean> {
   if (Platform.OS === 'web') return false;
 
   try {
+    if (Platform.OS === 'android') {
+      const apiLevel = Number(Platform.Version);
+      if (apiLevel >= 33) {
+        const hasPerm = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+        if (!hasPerm) {
+          const res = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+          console.log('[Mesh Notifications] POST_NOTIFICATIONS request result:', res);
+        }
+      }
+    }
+
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
     let finalStatus = existingStatus;
 
@@ -71,6 +86,10 @@ export async function presentMeshNotification(
   try {
     const title = isSos ? '🚨 EMERGENCY SOS BEACON' : `💬 ${senderName}`;
     const cleanBody = messageText.replace(/\n/g, ' ').slice(0, 120);
+    const targetChannelId = isSos ? 'mesh-sos' : 'mesh-messages';
+
+    // Ensure channels are set up
+    await setupNotificationChannels();
 
     await Notifications.scheduleNotificationAsync({
       content: {
@@ -79,16 +98,11 @@ export async function presentMeshNotification(
         data: { chatId, isSos },
         sound: true, // Use system default notification sound
         color: isSos ? '#EF4444' : '#10B981',
-        ...(Platform.OS === 'android'
-          ? {
-              channelId: isSos ? 'mesh-sos' : 'mesh-messages',
-              priority: isSos
-                ? Notifications.AndroidNotificationPriority.MAX
-                : Notifications.AndroidNotificationPriority.HIGH,
-            }
-          : {}),
+        priority: isSos
+          ? Notifications.AndroidNotificationPriority.MAX
+          : Notifications.AndroidNotificationPriority.HIGH,
       },
-      trigger: null, // deliver immediately
+      trigger: Platform.OS === 'android' ? { channelId: targetChannelId } : null,
     });
   } catch (err) {
     console.warn('[Mesh Notifications] Failed to schedule notification:', err);
