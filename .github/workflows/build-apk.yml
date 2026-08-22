@@ -59,13 +59,12 @@ jobs:
           cd android
           ./gradlew assembleRelease -x lint -x test --no-daemon
 
-      - name: 📋 Prepare APK Artifacts
+      - name: 📋 Prepare APK Artifact
         run: |
           mkdir -p build-artifacts
           APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
           if [ -f "$APK_PATH" ]; then
-            cp "$APK_PATH" build-artifacts/OfflineMesh-latest.apk
-            cp "$APK_PATH" build-artifacts/OfflineMesh-v1.0.0.apk
+            cp "$APK_PATH" build-artifacts/OfflineMesh.apk
             echo "APK successfully built and prepared."
           else
             echo "Error: app-release.apk not found at $APK_PATH"
@@ -75,8 +74,8 @@ jobs:
       - name: 📤 Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OfflineMesh-Android-APK
-          path: build-artifacts/OfflineMesh-latest.apk
+          name: OfflineMesh-APK
+          path: build-artifacts/OfflineMesh.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -91,8 +90,8 @@ jobs:
             echo "tag_name=${TAG}" >> $GITHUB_OUTPUT
             echo "release_name=Offline Mesh ${TAG}" >> $GITHUB_OUTPUT
           else
-            echo "tag_name=v1.0.0-latest" >> $GITHUB_OUTPUT
-            echo "release_name=Offline Mesh Latest Build" >> $GITHUB_OUTPUT
+            echo "tag_name=latest" >> $GITHUB_OUTPUT
+            echo "release_name=Offline Mesh" >> $GITHUB_OUTPUT
           fi
 
       - name: 📢 Publish GitHub Release
@@ -102,25 +101,8 @@ jobs:
           tag_name: ${{ steps.vars.outputs.tag_name }}
           name: ${{ steps.vars.outputs.release_name }}
           body: |
-            ### 📡 Offline Mesh - Latest Android Release
-
-            Fully decentralised peer-to-peer Bluetooth Low Energy mesh chat with multi-hop packet routing, GPS distress beaconing, and local system notification alerts.
-
-            #### 📦 Included Binaries
-            - **`OfflineMesh-latest.apk`**: Standalone release build with embedded offline JS bundle and native BLE GATT peripheral/central drivers.
-
-            #### ✨ Key Features
-            - 📶 **Simultaneous Central & Peripheral BLE GATT Stack**
-            - 🔄 **Multi-Hop Dynamic Mesh Relay Engine (TTL Countdown & Deduplication)**
-            - 💬 **Isolated 1-on-1 Direct Chats & Broadcast Threads**
-            - 🚨 **One-Tap Emergency SOS with Live GPS Coordinates & Situation Presets**
-            - 🔔 **Native Foreground & Background Local System Notifications**
-            - 🔋 **Android Background Wake Lock & Flow Control**
-
-            *Build triggered by commit: ${{ github.sha }}*
-          files: |
-            build-artifacts/OfflineMesh-latest.apk
-            build-artifacts/OfflineMesh-v1.0.0.apk
+            Offline Mesh Android standalone release.
+          files: build-artifacts/OfflineMesh.apk
           draft: false
           prerelease: false
         env:
