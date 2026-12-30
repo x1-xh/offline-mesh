@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  BackHandler,
   KeyboardAvoidingView,
   Linking,
   Modal,
@@ -131,6 +132,7 @@ export default function TechnicalMeshApp() {
   const [showDiagnostics, setShowDiagnostics] = useState(false);
 
   const scrollViewRef = useRef<ScrollView>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // SOS Pulse Animation
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -226,15 +228,28 @@ export default function TechnicalMeshApp() {
         isSos,
       });
 
-      const timer = setTimeout(() => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = setTimeout(() => {
         setActiveToast((curr) => (curr?.id === packet.id ? null : curr));
       }, isSos ? 8000 : 4500);
-
-      return () => clearTimeout(timer);
     });
 
     return () => unsub();
   }, [knownNames]);
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+  }, []);
+
+  // Android hardware back: return from a chat thread to the inbox instead of leaving the app
+  useEffect(() => {
+    if (!activeChatId) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setActiveChatId(null);
+      return true;
+    });
+    return () => sub.remove();
+  }, [activeChatId]);
 
   // Helper to format friendly contact names
   const getPeerDisplayName = (nodeId: string, customFallback?: string): string => {
@@ -501,6 +516,11 @@ export default function TechnicalMeshApp() {
 
   const connectedPeersCount = nodes.filter((n) => n.status === 'connected').length;
   const currentChatConv = conversations.find((c) => c.id === activeChatId);
+  // A chat opened by typing a Node ID has no conversation entry until a message exists
+  const activeIsBroadcast = currentChatConv?.isBroadcast ?? activeChatId === 'broadcast';
+  const activeChatName = currentChatConv?.name || (activeChatId ? getPeerDisplayName(activeChatId) : 'Target Chat');
+  const activeChatNodeId = currentChatConv?.nodeId || activeChatId || '';
+  const meshIsActive = meshStatus.isRunning || meshStatus.isScanning || meshStatus.isAdvertising;
 
   return (
     <View style={[styles.mainWrapper, { backgroundColor: theme.background }]}>
@@ -543,7 +563,7 @@ export default function TechnicalMeshApp() {
         transparent
         animationType="fade"
         onRequestClose={() => setShowSosModal(false)}>
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView behavior="padding" style={styles.modalOverlay}>
           <ThemedView type="backgroundElement" style={[styles.modalContent, { borderColor: '#EF4444', borderWidth: 2, maxWidth: 400 }]}>
             <View style={[styles.modalIconCircle, { backgroundColor: '#EF444425' }]}>
               <ThemedText style={{ fontSize: 30 }}>🚨</ThemedText>
@@ -579,7 +599,7 @@ export default function TechnicalMeshApp() {
                       customSosText === preset && { backgroundColor: '#DC2626', borderColor: '#EF4444' },
                     ]}
                     onPress={() => setCustomSosText(preset)}>
-                    <ThemedText type="code" style={{ fontSize: 10, color: '#FFFFFF' }}>
+                    <ThemedText type="code" style={{ fontSize: 11, color: '#FFFFFF' }}>
                       {preset}
                     </ThemedText>
                   </Pressable>
@@ -635,7 +655,7 @@ export default function TechnicalMeshApp() {
               </ThemedText>
             </Pressable>
           </ThemedView>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Username Setup / Edit Modal */}
@@ -646,7 +666,7 @@ export default function TechnicalMeshApp() {
         onRequestClose={() => {
           if (username) setShowUsernameModal(false);
         }}>
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView behavior="padding" style={styles.modalOverlay}>
           <ThemedView type="backgroundElement" style={styles.modalContent}>
             <View style={styles.modalIconCircle}>
               <ThemedText style={{ fontSize: 28 }}>🆔</ThemedText>
@@ -696,7 +716,7 @@ export default function TechnicalMeshApp() {
               </Pressable>
             )}
           </ThemedView>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* New Direct Target Modal */}
@@ -705,7 +725,7 @@ export default function TechnicalMeshApp() {
         transparent
         animationType="slide"
         onRequestClose={() => setShowNewChatModal(false)}>
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView behavior="padding" style={styles.modalOverlay}>
           <ThemedView type="backgroundElement" style={styles.modalContent}>
             <ThemedText type="title" style={styles.modalTitle}>
               New Direct Target Link
@@ -719,6 +739,7 @@ export default function TechnicalMeshApp() {
                 <ThemedText type="smallBold" style={{ marginBottom: 6, color: '#10B981', fontSize: 11 }}>
                   DISCOVERED GATT PEERS ({nodes.length})
                 </ThemedText>
+                <ScrollView style={{ maxHeight: 140 }} nestedScrollEnabled>
                 {nodes.map((node) => {
                   const friendName = node.name && node.name !== 'MeshNode' ? node.name : node.id;
                   const isConn = node.status === 'connected';
@@ -750,6 +771,7 @@ export default function TechnicalMeshApp() {
                     </Pressable>
                   );
                 })}
+                </ScrollView>
               </View>
             )}
 
@@ -808,7 +830,7 @@ export default function TechnicalMeshApp() {
               </ThemedText>
             </Pressable>
           </ThemedView>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* VIEW 1: INBOX / CONVERSATIONS & TELEMETRY LIST */}
@@ -833,6 +855,7 @@ export default function TechnicalMeshApp() {
                       {username || 'Local Node'}
                     </ThemedText>
                     <Pressable
+                      hitSlop={10}
                       onPress={() => {
                         setUsernameInput(username || '');
                         setShowUsernameModal(true);
@@ -849,8 +872,8 @@ export default function TechnicalMeshApp() {
               <View style={styles.stackBadgeGroup}>
                 <Pressable
                   onPress={() => startMesh()}
-                  style={styles.meshActiveBadge}
-                >
+                  hitSlop={8}
+                  style={[styles.meshActiveBadge, !meshIsActive && { backgroundColor: '#FEF3C7' }]}>
                   <View
                     style={[
                       styles.onlineDot,
@@ -858,16 +881,14 @@ export default function TechnicalMeshApp() {
                         backgroundColor:
                           connectedPeersCount > 0
                             ? '#10B981'
-                            : meshStatus.isRunning || meshStatus.isScanning || meshStatus.isAdvertising
+                            : meshIsActive
                             ? '#3B82F6'
                             : '#F59E0B',
                       },
                     ]}
                   />
-                  <ThemedText type="code" style={{ color: '#065F46', fontSize: 10, fontWeight: '700' }}>
-                    {meshStatus.isRunning || meshStatus.isScanning || meshStatus.isAdvertising
-                      ? 'GATT RUNNING'
-                      : 'BLE IDLE'}
+                  <ThemedText type="code" style={{ color: meshIsActive ? '#065F46' : '#92400E', fontSize: 10, fontWeight: '700' }}>
+                    {meshIsActive ? 'GATT RUNNING' : 'BLE IDLE · TAP TO START'}
                   </ThemedText>
                 </Pressable>
               </View>
@@ -906,6 +927,7 @@ export default function TechnicalMeshApp() {
             </ThemedText>
             <Pressable
               style={[styles.newChatBtn, { backgroundColor: '#10B981' }]}
+              hitSlop={8}
               onPress={() => setShowNewChatModal(true)}>
               <ThemedText style={styles.newChatBtnText}>+ New Target</ThemedText>
             </Pressable>
@@ -1042,7 +1064,7 @@ export default function TechnicalMeshApp() {
                             }}>
                             [{act.type.toUpperCase()}]
                           </ThemedText>
-                          <ThemedText type="code" themeColor="textSecondary" style={{ fontSize: 9 }}>
+                          <ThemedText type="code" themeColor="textSecondary" style={{ fontSize: 10 }}>
                             {new Date(act.timestamp).toLocaleTimeString()}
                           </ThemedText>
                         </View>
@@ -1086,12 +1108,13 @@ export default function TechnicalMeshApp() {
         /* VIEW 2: INDIVIDUAL CHAT THREAD WITH PROTOCOL TELEMETRY */
         <KeyboardAvoidingView
           style={styles.chatThreadWrapper}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          behavior="padding">
           {/* Chat Thread Header */}
           <SafeAreaView edges={['top', 'left', 'right']} style={styles.chatThreadHeader}>
             <View style={styles.chatHeaderRow}>
               <Pressable
                 style={[styles.backButton, { backgroundColor: theme.backgroundElement }]}
+                hitSlop={8}
                 onPress={() => setActiveChatId(null)}>
                 <ThemedText style={styles.backIcon}>◀</ThemedText>
                 <ThemedText type="smallBold" style={{ fontSize: 12 }}>Inbox</ThemedText>
@@ -1099,7 +1122,7 @@ export default function TechnicalMeshApp() {
 
               <View style={styles.chatHeaderCenter}>
                 <ThemedText type="subtitle" style={styles.chatHeaderTitle} numberOfLines={1}>
-                  {currentChatConv?.name || 'Target Chat'}
+                  {activeChatName}
                 </ThemedText>
                 <View style={styles.chatStatusSubRow}>
                   <View
@@ -1109,9 +1132,9 @@ export default function TechnicalMeshApp() {
                     ]}
                   />
                   <ThemedText type="code" themeColor="textSecondary" style={{ fontSize: 10 }} numberOfLines={1}>
-                    {currentChatConv?.isBroadcast
+                    {activeIsBroadcast
                       ? 'BROADCAST • ALL NODES'
-                      : `DEST: ${currentChatConv?.nodeId.slice(0, 12)} ${currentChatConv?.isConnected ? '(DIRECT)' : '(RELAYED)'}`}
+                      : `DEST: ${activeChatNodeId.slice(0, 12)} ${currentChatConv?.isConnected ? '(DIRECT)' : '(RELAYED)'}`}
                   </ThemedText>
                 </View>
               </View>
@@ -1119,6 +1142,7 @@ export default function TechnicalMeshApp() {
               {/* Chat Header Circular SOS Shortcut */}
               <Pressable
                 style={styles.chatHeaderSosBtn}
+                hitSlop={6}
                 onPress={() => setShowSosModal(true)}>
                 <ThemedText style={{ fontSize: 12, color: '#FFFFFF', fontWeight: '900' }}>
                   SOS
@@ -1138,18 +1162,18 @@ export default function TechnicalMeshApp() {
               <View style={styles.emptyThreadContainer}>
                 <View style={styles.emptyIllustration}>
                   <ThemedText style={{ fontSize: 32 }}>
-                    {currentChatConv?.isBroadcast ? '📢' : '📡'}
+                    {activeIsBroadcast ? '📢' : '📡'}
                   </ThemedText>
                 </View>
                 <ThemedText type="subtitle" style={styles.emptyTitle} numberOfLines={1}>
-                  {currentChatConv?.isBroadcast
+                  {activeIsBroadcast
                     ? 'Broadcast Channel'
-                    : `Direct Link: ${currentChatConv?.name}`}
+                    : `Direct Link: ${activeChatName}`}
                 </ThemedText>
                 <ThemedText type="code" themeColor="textSecondary" style={styles.emptySubtitle}>
-                  {currentChatConv?.isBroadcast
+                  {activeIsBroadcast
                     ? 'Transmits JSON MeshPacket frames with destination: "broadcast" and TTL: 5.'
-                    : `Isolated conversation stream for target node: ${currentChatConv?.nodeId}. Packets route multi-hop automatically.`}
+                    : `Isolated conversation stream for target node: ${activeChatNodeId}. Packets route multi-hop automatically.`}
                 </ThemedText>
 
                 <View style={styles.starterPromptGroup}>
@@ -1256,9 +1280,9 @@ export default function TechnicalMeshApp() {
                   },
                 ]}
                 placeholder={
-                  currentChatConv?.isBroadcast
+                  activeIsBroadcast
                     ? 'Broadcast packet to all mesh nodes...'
-                    : `Send MeshPacket to ${currentChatConv?.name || 'target'}...`
+                    : `Send MeshPacket to ${activeChatName}...`
                 }
                 placeholderTextColor="#9CA3AF"
                 value={inputText}
@@ -1431,8 +1455,8 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   presetChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: 8,
     backgroundColor: '#374151',
     borderWidth: 1,
@@ -1449,7 +1473,6 @@ const styles = StyleSheet.create({
   nearbyListContainer: {
     width: '100%',
     marginTop: 2,
-    maxHeight: 140,
   },
   nearbyNodeItem: {
     flexDirection: 'row',
@@ -1540,7 +1563,7 @@ const styles = StyleSheet.create({
     color: '#10B981',
   },
   telemetryLbl: {
-    fontSize: 8,
+    fontSize: 9,
     letterSpacing: 0.4,
     marginTop: 1,
   },
@@ -1569,14 +1592,14 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   newChatBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: 10,
     flexShrink: 0,
   },
   newChatBtnText: {
     color: '#FFFFFF',
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '700',
   },
   convListScroll: {
@@ -1625,7 +1648,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   convTime: {
-    fontSize: 9,
+    fontSize: 10,
     flexShrink: 0,
   },
   convPreview: {
@@ -1668,7 +1691,7 @@ const styles = StyleSheet.create({
     gap: 1,
   },
   uuidLabel: {
-    fontSize: 8,
+    fontSize: 9,
     color: '#9CA3AF',
     fontWeight: '700',
   },
@@ -1742,8 +1765,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
     borderRadius: 10,
     flexShrink: 0,
   },
@@ -1769,9 +1792,9 @@ const styles = StyleSheet.create({
   },
   chatHeaderSosBtn: {
     backgroundColor: '#DC2626',
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -1784,7 +1807,7 @@ const styles = StyleSheet.create({
   chatContent: {
     paddingHorizontal: 12,
     paddingTop: 12,
-    paddingBottom: BottomTabInset + 40,
+    paddingBottom: 16,
     gap: 10,
   },
   emptyThreadContainer: {
@@ -1895,7 +1918,7 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
   },
   hopBadgeText: {
-    fontSize: 8,
+    fontSize: 9,
     color: '#A7F3D0',
     fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }),
     flexWrap: 'wrap',
@@ -1906,7 +1929,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   timestampText: {
-    fontSize: 8,
+    fontSize: 9,
     color: '#9CA3AF',
   },
   timestampTextMe: {
